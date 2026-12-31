@@ -222,6 +222,7 @@ if st.button("🚀 BUSCAR AHORA", use_container_width=True):
         st.warning("Primero fija una dirección o conecta el GPS.")
 
 # 6. RESULTADOS
+# 6. RESULTADOS
 if st.session_state.resultados_busqueda is not None:
     df = st.session_state.resultados_busqueda
     st.subheader("📋 Top 15 Económicas")
@@ -234,15 +235,44 @@ if st.session_state.resultados_busqueda is not None:
 
     st.subheader("📍 Mapa")
     m = folium.Map(location=[st.session_state.lat, st.session_state.lon], zoom_start=13)
-    folium.Marker([st.session_state.lat, st.session_state.lon], icon=folium.Icon(color='red')).add_to(m)
-    for i, row in df.iterrows():
+    
+    # Marcador de tu ubicación (rojo)
+    folium.Marker(
+        [st.session_state.lat, st.session_state.lon],
+        popup="Tu ubicación",
+        icon=folium.Icon(color='red', icon='home')
+    ).add_to(m)
+
+    # Marcadores numerados de las gasolineras
+    for _, row in df.iterrows():
         folium.Marker(
             location=[row['lat'], row['lon']],
-            popup=f"{row['Rótulo']}: {row['Precio']} €",
-            icon=folium.DivIcon(html=f'<div style="font-family: Arial; color: white; background-color: #007bff; border-radius: 50%; width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 11px; border: 1px solid white;">{row["Ranking"]}</div>')
+            popup=folium.Popup(f"<b>{row['Rótulo']}</b><br>{row['Precio']} €<br>{row['Distancia']} km", max_width=200),
+            tooltip=f"{row['Ranking']}. {row['Rótulo']} - {row['Precio']} €",
+            icon=folium.DivIcon(
+                icon_size=(26, 26),
+                icon_anchor=(13, 13),
+                html=f"""
+                <div style="
+                    font-family: Arial, sans-serif;
+                    color: white;
+                    background-color: #007bff;
+                    border-radius: 50%;
+                    width: 24px;
+                    height: 24px;
+                    line-height: 22px;
+                    text-align: center;
+                    font-weight: bold;
+                    font-size: 12px;
+                    border: 2px solid white;
+                    box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+                ">{row['Ranking']}</div>
+                """
+            )
         ).add_to(m)
-    st_folium(m, width=700, height=350)
-    
+
+    st_folium(m, width=700, height=350, returned_objects=[])
+
     st.subheader("📊 Comparativa")
     df['Etiqueta'] = df['Ranking'].astype(str) + ". " + df['Rótulo']
     st.bar_chart(df, x="Etiqueta", y="Precio")
