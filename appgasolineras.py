@@ -50,19 +50,38 @@ if 'lat' not in st.session_state: st.session_state.lat = None
 if 'lon' not in st.session_state: st.session_state.lon = None
 if 'resultados_busqueda' not in st.session_state: st.session_state.resultados_busqueda = None
 
-# 3. FUNCIONES LÓGICAS (Sin cambios)
+# 3. FUNCIONES LÓGICAS
 def get_json_ministerio(path: str) -> dict:
     host = "sedeaplicaciones.minetur.gob.es"
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+
     conn = http.client.HTTPSConnection(host, context=ctx, timeout=40)
-    conn.request("GET", path, headers={"User-Agent": "Mozilla/5.0"})
+    conn.request("GET", path, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "es-ES,es;q=0.9",
+        "Connection": "close"
+    })
     resp = conn.getresponse()
     raw = resp.read()
+    status = resp.status
     conn.close()
-    return json.loads(raw.decode("utf-8"))
+
+    # Diagnóstico en pantalla
+    st.write(f"DEBUG -> Estado HTTP: {status} | Bytes recibidos: {len(raw)}")
+    if status != 200 or not raw:
+        st.write(f"DEBUG -> Respuesta: {raw[:300]!r}")
+        raise RuntimeError(f"Fallo del servidor (HTTP {status})")
+
+    texto = raw.decode("utf-8", errors="replace").strip()
+    try:
+        return json.loads(texto)
+    except json.JSONDecodeError:
+        st.write(f"DEBUG -> Inicio recibido (no es JSON): {texto[:300]!r}")
+        raise RuntimeError("La respuesta del Ministerio no es un JSON válido.")
 
 def geocodificar(direccion: str) -> tuple[float, float]:
     try:
@@ -178,6 +197,3 @@ if st.session_state.resultados_busqueda is not None:
     st.subheader("📊 Comparativa")
     df['Etiqueta'] = df['Ranking'].astype(str) + ". " + df['Rótulo']
     st.bar_chart(df, x="Etiqueta", y="Precio")
-
-
-
