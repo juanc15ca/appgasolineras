@@ -6,6 +6,7 @@ import http.client
 import urllib.parse
 import urllib.request
 import pandas as pd
+from datetime import datetime
 import folium
 from streamlit_folium import st_folium
 from streamlit_js_eval import get_geolocation
@@ -16,17 +17,28 @@ st.set_page_config(page_title="Gasolineras Pro", page_icon="⛽", layout="center
 # --- BLOQUE DE ESTILO CSS PARA COMPACTAR ---
 st.markdown("""
     <style>
+    /* Ajuste para que el título no se corte arriba */
     .block-container { 
-        padding-top: 3.5rem !important;
+        padding-top: 3.5rem !important; /* Aumentamos el margen superior */
         padding-bottom: 0rem; 
     }
+    
+    /* Evitar que el icono del título se desplace */
     h1 {
         padding-top: 0.5rem;
         margin-top: 0rem;
     }
+
+    /* Reduce el espacio entre elementos de Streamlit */
     .stVerticalBlock { gap: 0.4rem; }
+    
+    /* Reduce el espacio específico de las alertas/info */
     .stAlert { margin-bottom: -10px; padding: 0.5rem; }
+    
+    /* Estilo para el texto de coordenadas */
     .coord-text { font-size: 0.8rem; color: #666; margin-top: -10px; margin-bottom: 5px; }
+    
+    /* Ocultar el menú superior de Streamlit para ganar más espacio (opcional) */
     #MainMenu {visibility: hidden;}
     header {visibility: hidden;}
     footer {visibility: hidden;}
@@ -40,7 +52,6 @@ if 'resultados_busqueda' not in st.session_state: st.session_state.resultados_bu
 
 # 3. FUNCIONES LÓGICAS
 def calcular_bbox(lat: float, lon: float, radio_km: float) -> tuple[str, str, str, str]:
-    """Calcula el rectángulo (x0, x1, y0, y1) alrededor de lat/lon para el radio dado."""
     delta_lat = radio_km / 111.0
     cos_lat = math.cos(math.radians(lat))
     delta_lon = radio_km / (111.0 * max(abs(cos_lat), 0.1))
@@ -108,13 +119,12 @@ def get_estaciones_por_coords(lat: float, lon: float, radio_km: float, id_produc
     texto = raw.decode("utf-8", errors="replace").strip()
     data = json.loads(texto)
 
-    # Extrae la lista independientemente de si viene anidada en dict o directa
     estaciones = data.get("estaciones", [])
     if isinstance(estaciones, dict):
         return estaciones.get("listaEstaciones", [])
     return estaciones
 
-def geocodificar(direccion: str) -> tuple[float, float] | None:
+def geocodificar(direccion: str) -> tuple[float, float]:
     try:
         params = urllib.parse.urlencode({"q": direccion, "limit": 1})
         url = f"https://photon.komoot.io/api/?{params}"
@@ -124,14 +134,13 @@ def geocodificar(direccion: str) -> tuple[float, float] | None:
             if data["features"]:
                 lon, lat = data["features"][0]["geometry"]["coordinates"]
                 return lat, lon
-    except Exception:
-        pass
+    except: pass
     return None
 
 def distancia_km(lat1, lon1, lat2, lon2) -> float:
     R = 6371
-    dlat, dlon = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
-    a = math.sin(dlat / 2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2)**2
+    dlat, dlon = math.radians(lat2-lat1), math.radians(lon2-lon1)
+    a = math.sin(dlat/2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon/2)**2
     return R * 2 * math.asin(math.sqrt(a))
 
 # 4. INTERFAZ DE USUARIO
@@ -146,9 +155,8 @@ if modo_ubicacion == "Dirección":
         if coords:
             st.session_state.lat, st.session_state.lon = coords
             st.success("✅ Fijada")
-        else:
-            st.warning("No se encontró esa dirección.")
 else:
+    # Bloque GPS más compacto
     loc = get_geolocation()
     if loc:
         st.session_state.lat = loc['coords']['latitude']
@@ -160,16 +168,17 @@ else:
     if st.button("🔄 Actualizar GPS"):
         st.rerun()
 
+# Coordenadas con margen negativo vía HTML para que pegue a lo de arriba
 if st.session_state.lat:
-    st.markdown(f'<p class="coord-text">Coords: {round(st.session_state.lat, 4)}, {round(st.session_state.lon, 4)}</p>', unsafe_allow_html=True)
+    st.markdown(f'<p class="coord-text">Coords: {round(st.session_state.lat,4)}, {round(st.session_state.lon,4)}</p>', unsafe_allow_html=True)
 
-# Parámetros en columnas
+# Parámetros en columnas para ahorrar espacio vertical
 c1, c2 = st.columns([2, 1])
 with c1:
     combustible_opcion = st.selectbox(
         "Combustible:",
         ["4", "1"],
-        format_func=lambda x: "Diésel (Gasóleo A)" if x == "4" else "Gasolina 95 (ID 1)"
+        format_func=lambda x: "Diésel" if x == "4" else "Gasolina 95"
     )
 with c2:
     radio_input = st.number_input("Radio (km):", 1, 50, 5)
@@ -177,7 +186,7 @@ with c2:
 # 5. BOTÓN DE BÚSQUEDA
 if st.button("🚀 BUSCAR AHORA", use_container_width=True):
     if st.session_state.lat and st.session_state.lon:
-        with st.spinner("Buscando en Geoportal..."):
+        with st.spinner("Buscando..."):
             try:
                 estaciones = get_estaciones_por_coords(
                     lat=round(st.session_state.lat, 4),
@@ -186,27 +195,22 @@ if st.button("🚀 BUSCAR AHORA", use_container_width=True):
                     id_producto=combustible_opcion
                 )
                 resultados = []
-
                 for item in estaciones:
                     try:
-                        # Soporta tanto la estructura detallada (item["estacion"]) como la plana
                         est = item.get("estacion", item)
                         precio = item.get("precio")
                         g_lat = float(est["coordenadaY_dec"])
                         g_lon = float(est["coordenadaX_dec"])
                         dist = distancia_km(st.session_state.lat, st.session_state.lon, g_lat, g_lon)
-
                         if dist <= radio_input and precio is not None:
                             resultados.append({
                                 "Precio": float(precio),
                                 "Distancia": round(dist, 2),
                                 "Rótulo": est.get("rotulo", f"E.S. #{est.get('id', '')}"),
                                 "Dirección": est.get("direccion", ""),
-                                "lat": g_lat,
-                                "lon": g_lon
+                                "lat": g_lat, "lon": g_lon
                             })
-                    except Exception:
-                        continue
+                    except: continue
 
                 if resultados:
                     df = pd.DataFrame(resultados).sort_values("Precio").head(15).reset_index(drop=True)
@@ -215,13 +219,10 @@ if st.button("🚀 BUSCAR AHORA", use_container_width=True):
                     st.session_state.resultados_busqueda = df
                 else:
                     st.session_state.resultados_busqueda = None
-                    st.warning("Sin resultados en ese radio.")
+                    st.warning("Sin resultados.")
             except Exception as e:
                 st.error(f"Error: {e}")
-    else:
-        st.warning("Primero fija una dirección o conecta el GPS.")
 
-# 6. RESULTADOS
 # 6. RESULTADOS
 if st.session_state.resultados_busqueda is not None:
     df = st.session_state.resultados_busqueda
@@ -229,50 +230,18 @@ if st.session_state.resultados_busqueda is not None:
     st.dataframe(
         df[["Ranking", "Precio", "Distancia", "Rótulo", "Maps"]],
         column_config={"Maps": st.column_config.LinkColumn("📍 Ir")},
-        use_container_width=True,
-        hide_index=True
+        use_container_width=True, hide_index=True
     )
 
     st.subheader("📍 Mapa")
     m = folium.Map(location=[st.session_state.lat, st.session_state.lon], zoom_start=13)
-    
-    # Marcador de tu ubicación (rojo)
-    folium.Marker(
-        [st.session_state.lat, st.session_state.lon],
-        popup="Tu ubicación",
-        icon=folium.Icon(color='red', icon='home')
-    ).add_to(m)
-
-    # Marcadores numerados de las gasolineras
-    for _, row in df.iterrows():
-        folium.Marker(
-            location=[row['lat'], row['lon']],
-            popup=folium.Popup(f"<b>{row['Rótulo']}</b><br>{row['Precio']} €<br>{row['Distancia']} km", max_width=200),
-            tooltip=f"{row['Ranking']}. {row['Rótulo']} - {row['Precio']} €",
-            icon=folium.DivIcon(
-                icon_size=(26, 26),
-                icon_anchor=(13, 13),
-                html=f"""
-                <div style="
-                    font-family: Arial, sans-serif;
-                    color: white;
-                    background-color: #007bff;
-                    border-radius: 50%;
-                    width: 24px;
-                    height: 24px;
-                    line-height: 22px;
-                    text-align: center;
-                    font-weight: bold;
-                    font-size: 12px;
-                    border: 2px solid white;
-                    box-shadow: 0 1px 4px rgba(0,0,0,0.4);
-                ">{row['Ranking']}</div>
-                """
-            )
+    folium.Marker([st.session_state.lat, st.session_state.lon], icon=folium.Icon(color='red')).add_to(m)
+    for i, row in df.iterrows():
+        folium.Marker(location=[row['lat'], row['lon']],
+            icon=folium.DivIcon(html=f'<div style="font-family: Arial; color: white; background-color: #007bff; border-radius: 50%; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 10px; border: 1px solid white;">{row["Ranking"]}</div>')
         ).add_to(m)
-
-    st_folium(m, width=700, height=350, returned_objects=[])
-
+    st_folium(m, width=700, height=350)
+    
     st.subheader("📊 Comparativa")
     df['Etiqueta'] = df['Ranking'].astype(str) + ". " + df['Rótulo']
     st.bar_chart(df, x="Etiqueta", y="Precio")
