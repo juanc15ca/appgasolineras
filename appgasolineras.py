@@ -39,15 +39,29 @@ if 'lon' not in st.session_state: st.session_state.lon = None
 if 'resultados_busqueda' not in st.session_state: st.session_state.resultados_busqueda = None
 
 # 3. FUNCIONES LÓGICAS
+def calcular_bbox(lat: float, lon: float, radio_km: float) -> tuple[str, str, str, str]:
+    """Calcula el rectángulo (x0, x1, y0, y1) alrededor de lat/lon para el radio dado."""
+    delta_lat = radio_km / 111.0
+    cos_lat = math.cos(math.radians(lat))
+    delta_lon = radio_km / (111.0 * max(abs(cos_lat), 0.1))
+
+    y0 = round(lat - delta_lat, 6)
+    y1 = round(lat + delta_lat, 6)
+    x0 = round(lon - delta_lon, 6)
+    x1 = round(lon + delta_lon, 6)
+    return str(x0), str(x1), str(y0), str(y1)
+
 @st.cache_data(ttl=900)
-def get_estaciones_geoportal(id_provincia: str = "41", id_municipio: str = "6148", id_producto: str = "4") -> dict:
+def get_estaciones_por_coords(lat: float, lon: float, radio_km: float, id_producto: str = "4") -> list:
     host = "geoportalgasolineras.es"
-    path = "/geoportal/rest/busquedaEstacionesMapa"
-    
+    path = "/geoportal/rest/busquedaEstaciones"
+
+    x0, x1, y0, y1 = calcular_bbox(lat, lon, radio_km)
+
     payload = {
         "tipoEstacion": "EESS",
-        "idProvincia": id_provincia,
-        "idMunicipio": id_municipio,
+        "idProvincia": "",
+        "idMunicipio": "",
         "idProducto": id_producto,
         "rotulo": "",
         "calle": "",
@@ -62,10 +76,10 @@ def get_estaciones_geoportal(id_provincia: str = "41", id_municipio: str = "6148
         "numero": "",
         "tipoServicio": None,
         "tipoVenta": "P",
-        "x0": "",
-        "x1": "",
-        "y0": "",
-        "y1": ""
+        "x0": x0,
+        "x1": x1,
+        "y0": y0,
+        "y1": y1
     }
     body = json.dumps(payload).encode("utf-8")
 
@@ -92,10 +106,13 @@ def get_estaciones_geoportal(id_provincia: str = "41", id_municipio: str = "6148
         raise RuntimeError(f"El servidor del Geoportal devolvió HTTP {status}.")
 
     texto = raw.decode("utf-8", errors="replace").strip()
-    try:
-        return json.loads(texto)
-    except json.JSONDecodeError:
-        raise RuntimeError("El Geoportal no devolvió un JSON válido (posible mantenimiento temporal).")
+    data = json.loads(texto)
+
+    # Extrae la lista independientemente de si viene anidada en dict o directa
+    estaciones = data.get("estaciones", [])
+    if isinstance(estaciones, dict):
+        return estaciones.get("listaEstaciones", [])
+    return estaciones
 
 def geocodificar(direccion: str) -> tuple[float, float] | None:
     try:
@@ -149,8 +166,6 @@ if st.session_state.lat:
 # Parámetros en columnas
 c1, c2 = st.columns([2, 1])
 with c1:
-    # Nota: idProducto "4" es Gasóleo A habitual (confirmado en tu captura).
-    # Para añadir Gasolina 95 u otros, cambia el ID por el que capture el Geoportal (p. ej. "1").
     combustible_opcion = st.selectbox(
         "Combustible:",
         ["4", "1"],
@@ -164,18 +179,18 @@ if st.button("🚀 BUSCAR AHORA", use_container_width=True):
     if st.session_state.lat and st.session_state.lon:
         with st.spinner("Buscando en Geoportal..."):
             try:
-                # Sevilla provincia = "41", Sevilla municipio = "6148"
-                data = get_estaciones_geoportal(
-                    id_provincia="41",
-                    id_municipio="6148",
+                estaciones = get_estaciones_por_coords(
+                    lat=round(st.session_state.lat, 4),
+                    lon=round(st.session_state.lon, 4),
+                    radio_km=radio_input,
                     id_producto=combustible_opcion
                 )
-                estaciones = data.get("estaciones", [])
                 resultados = []
 
                 for item in estaciones:
                     try:
-                        est = item.get("estacion", {})
+                        # Soporta tanto la estructura detallada (item["estacion"]) como la plana
+                        est = item.get("estacion", item)
                         precio = item.get("precio")
                         g_lat = float(est["coordenadaY_dec"])
                         g_lon = float(est["coordenadaX_dec"])
@@ -185,7 +200,7 @@ if st.button("🚀 BUSCAR AHORA", use_container_width=True):
                             resultados.append({
                                 "Precio": float(precio),
                                 "Distancia": round(dist, 2),
-                                "Rótulo": est.get("rotulo", "Desconocido"),
+                                "Rótulo": est.get("rotulo", f"E.S. #{est.get('id', '')}"),
                                 "Dirección": est.get("direccion", ""),
                                 "lat": g_lat,
                                 "lon": g_lon
